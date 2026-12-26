@@ -1,8 +1,15 @@
 # Nunca subir chave de assinatura nem senhas
 *.jks
 *.keystore
+*.p12
+*.pfx
 *credentials*
+local.properties
+keystore.properties
+signing.properties
+.env
 # Saídas de build
 build/
 *.apk
 *.apk.idsig
+*.apk.sha256

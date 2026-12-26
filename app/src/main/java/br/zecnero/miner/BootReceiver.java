@@ -27,10 +27,16 @@ public class BootReceiver extends BroadcastReceiver {
 
         Intent start = new Intent(context, MinerService.class)
                 .setAction(MinerService.ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) {
-            context.startForegroundService(start);
-        } else {
-            context.startService(start);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(start);
+            } else {
+                context.startService(start);
+            }
+        } catch (Exception ignored) {
+            // Android ou o fabricante recusou o início em segundo plano
+            // (ForegroundServiceStartNotAllowedException e equivalentes).
+            // Não derruba o processo: o usuário abre o app e toca em Minerar.
         }
     }
 }

@@ -14,6 +14,7 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.SystemClock;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -22,6 +23,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,17 +45,21 @@ import java.util.regex.Pattern;
  *   xmrig cair no meio de uma fase, a mesma fase é retomada pelo tempo
  *   que faltava (com espera crescente entre reinícios). Uma queda
  *   NUNCA antecipa o minuto da taxa de 1%.
+ * - Os prazos usam SystemClock.elapsedRealtime(), imune a mudanças do
+ *   relógio do sistema, para a proporção 99/1 não ser alterada.
  * - Proteção térmica: com a bateria a 45 °C ou mais, a mineração
  *   pausa (processo encerrado) e retoma sozinha abaixo de 40 °C.
  *   O tempo pausado não conta para nenhuma das fases.
- * - Retomada automática: endereço, núcleos, pool e modo leve ficam
- *   salvos; se o Android matar e reiniciar o serviço (Intent nulo,
- *   START_STICKY) ou o celular reiniciar (BootReceiver, se o usuário
- *   ligou a opção), a mineração volta com a última configuração.
+ * - Retomada automática: endereço, núcleos e pool ficam salvos; se o
+ *   Android matar e reiniciar o serviço (Intent nulo, START_STICKY)
+ *   ou o celular reiniciar (BootReceiver, se o usuário ligou a
+ *   opção), a mineração volta com a última configuração.
  * - Shares aceitos acumulam durante toda a sessão, sem zerar a cada
  *   troca de fase ou reinício do processo.
  * - Alerta (notificação) se a mineração parar inesperadamente ou
  *   pausar por calor.
+ * - O modo leve de memória (--randomx-mode=light) fica desligado:
+ *   rx/zecnero2 na mainnet só minera em modo rápido com JIT.
  */
 public class MinerService extends Service {
 
@@ -76,6 +82,8 @@ public class MinerService extends Service {
     private static final int NOTIF_ID = 1;
     private static final int ALERT_NOTIF_ID = 2;
     private static final int MAX_LOG_LINES = 60;
+    /** Espera após destroy() antes de destroyForcibly(). */
+    private static final long PROCESS_KILL_TIMEOUT_MS = 4_000L;
 
     /** Pausa por calor a partir desta temperatura da bateria (°C). */
     private static final float TEMP_PAUSE_C = 45f;
@@ -88,6 +96,8 @@ public class MinerService extends Service {
     public static void setListener(Listener l) { listener = l; }
 
     public static volatile boolean running = false;
+    /** true enquanto a sessão anterior ainda está encerrando o xmrig. */
+    public static volatile boolean stopping = false;
     public static volatile boolean devFeePhase = false;
     public static volatile boolean pausedHeat = false;
     public static volatile String speed = "-";
@@ -104,9 +114,13 @@ public class MinerService extends Service {
     /** true depois que a pool manda o primeiro trabalho da sessão. */
     public static volatile boolean poolConnected = false;
 
-    // Histórico de velocidade (amostras em H/s com horário) para o
-    // gráfico e para as médias de 10 s / 60 s / 15 min. Amostra a cada
-    // 2 s; 900 amostras cobrem 30 minutos.
+    private static final Object SESSION_LOCK = new Object();
+    private static int sessionSeq = 0;
+    private static volatile int currentSession = 0;
+
+    // Histórico de velocidade (amostras em H/s com horário monotônico)
+    // para o gráfico e para as médias de 10 s / 60 s / 15 min. Amostra
+    // a cada 2 s; 900 amostras cobrem 30 minutos.
     private static final int MAX_SAMPLES = 900;
     private static final ArrayDeque<Double> speedHistory = new ArrayDeque<>();
     private static final ArrayDeque<Long> speedTimes = new ArrayDeque<>();
@@ -119,7 +133,7 @@ public class MinerService extends Service {
     /** Registra uma amostra da velocidade atual (no máximo a cada 2 s). */
     public static synchronized void recordSample() {
         if (!running || speedValue <= 0) return;
-        long now = System.currentTimeMillis();
+        long now = SystemClock.elapsedRealtime();
         if (now - lastSampleMs < 2000) return;
         lastSampleMs = now;
         speedHistory.addLast(speedValue);
@@ -137,7 +151,7 @@ public class MinerService extends Service {
      */
     public static synchronized double averageSpeed(int seconds) {
         if (speedHistory.isEmpty()) return -1;
-        long cutoff = System.currentTimeMillis() - seconds * 1000L;
+        long cutoff = SystemClock.elapsedRealtime() - seconds * 1000L;
         double sum = 0;
         int count = 0;
         java.util.Iterator<Double> values = speedHistory.iterator();
@@ -198,9 +212,12 @@ public class MinerService extends Service {
     private String userAddress;
     private int threads = 6;
     private Pools.Pool pool = Pools.ALL[0];
-    private boolean lightMode = false;
     /** Shares do processo xmrig atual (para calcular o delta acumulado). */
     private volatile int processAccepted = 0;
+    private int sessionId = 0;
+    private int lastStartId = 0;
+    private volatile boolean minerFatal = false;
+    private volatile String minerFatalDetail = "";
 
     private static final Pattern SPEED_RE =
             Pattern.compile("speed\\s+10s/60s/15m\\s+([0-9.]+)\\s+([0-9.]+|n/a)\\s+([0-9.]+|n/a)");
@@ -212,16 +229,28 @@ public class MinerService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        lastStartId = startId;
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             prefs().edit().putBoolean(PREF_MINING_ACTIVE, false).apply();
             stopMining();
+            synchronized (SESSION_LOCK) {
+                if (!running) {
+                    stopping = false;
+                    stopSelf(startId);
+                }
+            }
             return START_NOT_STICKY;
         }
         if (intent != null && ACTION_REFRESH_LANGUAGE.equals(intent.getAction())) {
             if (running) updateNotification();
             return START_STICKY;
         }
-        if (running) return START_STICKY;
+
+        synchronized (SESSION_LOCK) {
+            if (running || stopping) return START_STICKY;
+            stopping = true; // reserva a sessão até o worker assumir
+            stopRequested = false;
+        }
 
         SharedPreferences prefs = prefs();
         boolean explicit = intent != null && intent.hasExtra(EXTRA_ADDRESS);
@@ -231,15 +260,14 @@ public class MinerService extends Service {
             int poolIdx = intent.getIntExtra(EXTRA_POOL_INDEX, 0);
             if (poolIdx < 0 || poolIdx >= Pools.ALL.length) poolIdx = 0;
             pool = Pools.ALL[poolIdx];
-            lightMode = intent.getBooleanExtra(EXTRA_LIGHT_MODE,
-                    prefs.getBoolean(PREF_LIGHT_MODE, false));
             // Salva a configuração para retomada automática (serviço
-            // reiniciado pelo Android ou celular reiniciado).
+            // reiniciado pelo Android ou celular reiniciado). O modo
+            // leve fica sempre desligado nesta versão.
             prefs.edit()
                     .putString("address", userAddress)
                     .putInt("threads_value", threads)
                     .putInt("pool_index", poolIdx)
-                    .putBoolean(PREF_LIGHT_MODE, lightMode)
+                    .putBoolean(PREF_LIGHT_MODE, false)
                     .putBoolean(PREF_MINING_ACTIVE, true)
                     .putInt(PREF_SESSION_SHARES, 0)
                     .apply();
@@ -248,7 +276,8 @@ public class MinerService extends Service {
             // Intent nulo (START_STICKY) ou início pelo boot: relê a
             // última configuração salva, se a mineração estava ativa.
             if (!prefs.getBoolean(PREF_MINING_ACTIVE, false)) {
-                stopSelf();
+                synchronized (SESSION_LOCK) { stopping = false; }
+                stopSelf(startId);
                 return START_NOT_STICKY;
             }
             userAddress = prefs.getString("address", null);
@@ -256,7 +285,6 @@ public class MinerService extends Service {
             int poolIdx = prefs.getInt("pool_index", 0);
             if (poolIdx < 0 || poolIdx >= Pools.ALL.length) poolIdx = 0;
             pool = Pools.ALL[poolIdx];
-            lightMode = prefs.getBoolean(PREF_LIGHT_MODE, false);
             accepted = prefs.getInt(PREF_SESSION_SHARES, 0);
         }
 
@@ -264,16 +292,29 @@ public class MinerService extends Service {
             statusKey = "invalid_address"; statusDetail = "";
             prefs.edit().putBoolean(PREF_MINING_ACTIVE, false).apply();
             notifyUi();
-            stopSelf();
+            synchronized (SESSION_LOCK) { stopping = false; }
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
 
         createChannels();
         Notification notif = buildNotification(t("starting"));
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_ID, notif);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, notif);
+            }
+        } catch (Exception e) {
+            // Inclui ForegroundServiceStartNotAllowedException (API 31+)
+            // e recusas do fabricante ao retomar em segundo plano.
+            statusKey = "error_fgs"; statusDetail = "";
+            addLog(t("log_fgs_denied"));
+            notifyUi();
+            alert(t("alert_fgs_title"), t("alert_fgs_body"));
+            synchronized (SESSION_LOCK) { stopping = false; }
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -281,8 +322,22 @@ public class MinerService extends Service {
         wakeLock.setReferenceCounted(false);
         wakeLock.acquire();
 
-        stopRequested = false;
-        running = true;
+        synchronized (SESSION_LOCK) {
+            if (stopRequested) {
+                stopping = false;
+                if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                stopForeground(STOP_FOREGROUND_REMOVE);
+                stopSelf(startId);
+                return START_NOT_STICKY;
+            }
+            sessionSeq++;
+            sessionId = sessionSeq;
+            currentSession = sessionId;
+            stopping = false;
+            running = true;
+        }
+        minerFatal = false;
+        minerFatalDetail = "";
         devFeePhase = false;
         pausedHeat = false;
         processAccepted = 0;
@@ -293,11 +348,10 @@ public class MinerService extends Service {
         poolConnected = false;
         batteryTempC = readBatteryTempC(this);
         synchronized (MinerService.class) { speedHistory.clear(); speedTimes.clear(); lastSampleMs = 0; }
-        startedAtMs = System.currentTimeMillis();
+        startedAtMs = SystemClock.elapsedRealtime();
         statusKey = "mining_you"; statusDetail = "";
         synchronized (MinerService.class) { logLines.clear(); }
         addLog(String.format(t("log_starting"), pool.url, threads));
-        if (lightMode) addLog(t("log_light_mode"));
         if (Config.devFeeEnabled()) {
             addLog(t("log_fee_on"));
         } else {
@@ -327,6 +381,7 @@ public class MinerService extends Service {
      * calor não encurtam nem antecipam fase alguma.
      */
     private void runCycle() {
+        final int mySession = sessionId;
         try {
             while (!stopRequested) {
                 devFeePhase = false;
@@ -349,18 +404,26 @@ public class MinerService extends Service {
                 }
             }
         } finally {
-            running = false;
-            devFeePhase = false;
-            pausedHeat = false;
-            speed = "-";
-            speedValue = 0;
-            poolConnected = false;
-            statusKey = "stopped"; statusDetail = "";
-            addLog(t("log_stopped"));
-            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            notifyUi();
-            stopSelf();
+            waitForProcessExit();
+            synchronized (SESSION_LOCK) {
+                if (mySession == currentSession) {
+                    running = false;
+                    stopping = false;
+                    devFeePhase = false;
+                    pausedHeat = false;
+                    speed = "-";
+                    speedValue = 0;
+                    poolConnected = false;
+                    if (!minerFatal) {
+                        statusKey = "stopped"; statusDetail = "";
+                    }
+                    addLog(t("log_stopped"));
+                    if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    notifyUi();
+                    stopSelf(lastStartId);
+                }
+            }
         }
     }
 
@@ -378,9 +441,10 @@ public class MinerService extends Service {
             // Não começa (nem retoma) com o aparelho quente demais.
             if (!waitForCoolDown()) return;
 
-            long segmentStart = System.currentTimeMillis();
+            long segmentStart = SystemClock.elapsedRealtime();
             SegmentResult result = runMinerSegment(login, remainingMs);
-            long elapsed = System.currentTimeMillis() - segmentStart;
+            long elapsed = SystemClock.elapsedRealtime() - segmentStart;
+            if (elapsed < 0) elapsed = 0;
             remainingMs -= Math.min(elapsed, remainingMs);
 
             switch (result) {
@@ -422,10 +486,11 @@ public class MinerService extends Service {
     private boolean waitForCoolDown() {
         float temp = readBatteryTempC(this);
         if (temp > 0) batteryTempC = temp;
-        // Histerese: quem pausou por calor só retoma abaixo de
-        // TEMP_RESUME_C, não assim que sair de TEMP_PAUSE_C.
-        if (temp < TEMP_PAUSE_C && !(pausedHeat && temp > TEMP_RESUME_C)) {
-            if (pausedHeat) {
+        // Sem leitura no início: não pausa por calor (ainda não há
+        // evidência de superaquecimento). Durante uma pausa já ativa,
+        // a falta de leitura NÃO retoma a mineração.
+        if (temp < TEMP_PAUSE_C && !(pausedHeat && (temp <= 0 || temp > TEMP_RESUME_C))) {
+            if (pausedHeat && temp > 0) {
                 pausedHeat = false;
                 addLog(String.format(t("log_heat_resume"), temp));
                 statusKey = devFeePhase ? "mining_dev" : "mining_you";
@@ -442,18 +507,24 @@ public class MinerService extends Service {
         poolConnected = false;
         statusKey = "paused_heat"; statusDetail = "";
         if (firstPause) {
-            addLog(String.format(t("log_heat_pause"), temp));
+            addLog(String.format(t("log_heat_pause"), temp > 0 ? temp : batteryTempC));
             alert(t("alert_heat_title"), t("alert_heat_body"));
         }
         notifyUi();
         updateNotification();
+        boolean warnedNoReading = false;
         while (!stopRequested) {
             sleepInterruptibly(15_000L);
             temp = readBatteryTempC(this);
             if (temp > 0) batteryTempC = temp;
             notifyUi();
             if (temp > 0 && temp <= TEMP_RESUME_C) break;
-            if (temp <= 0) break; // sem leitura: não trava para sempre
+            if (temp <= 0 && !warnedNoReading) {
+                warnedNoReading = true;
+                addLog(t("log_heat_no_reading"));
+            }
+            // Sem leitura: permanece pausado até voltar a haver
+            // temperatura confiável abaixo de TEMP_RESUME_C.
         }
         if (stopRequested) return false;
         pausedHeat = false;
@@ -466,10 +537,12 @@ public class MinerService extends Service {
     }
 
     private void sleepInterruptibly(long ms) {
-        long end = System.currentTimeMillis() + ms;
-        while (!stopRequested && System.currentTimeMillis() < end) {
+        long end = SystemClock.elapsedRealtime() + ms;
+        while (!stopRequested && SystemClock.elapsedRealtime() < end) {
             try {
-                Thread.sleep(Math.min(1000L, end - System.currentTimeMillis()));
+                long left = end - SystemClock.elapsedRealtime();
+                if (left <= 0) break;
+                Thread.sleep(Math.min(1000L, left));
             } catch (InterruptedException e) {
                 return;
             }
@@ -491,23 +564,29 @@ public class MinerService extends Service {
             notifyUi();
             return SegmentResult.FATAL;
         }
+        waitForProcessExit();
         List<String> cmd = new ArrayList<>();
         cmd.add(binary.getAbsolutePath());
         cmd.add("-a"); cmd.add("rx/zecnero2");
         cmd.add("-o"); cmd.add(pool.url);
-        if (pool.tls) cmd.add("--tls");
+        if (pool.tls) {
+            cmd.add("--tls");
+            if (pool.tlsFingerprint != null && !pool.tlsFingerprint.isEmpty()) {
+                cmd.add("--tls-fingerprint");
+                cmd.add(pool.tlsFingerprint);
+            }
+        }
         cmd.add("-u"); cmd.add(login);
         cmd.add("-p"); cmd.add("x");
         cmd.add("-t"); cmd.add(String.valueOf(threads));
         cmd.add("--no-color");
         cmd.add("--donate-level=0");
-        if (lightMode) {
-            // Dataset reduzido do RandomX: bem menos RAM (para
-            // celulares de 4 GB que fecham o app), bem mais lento.
-            cmd.add("--randomx-mode=light");
-        }
+        // Sem --randomx-mode=light: rx/zecnero2 na mainnet recusa o
+        // modo leve e não envia shares.
 
         processAccepted = 0;
+        minerFatal = false;
+        minerFatalDetail = "";
         Process p = null;
         final SegmentResult[] outcome = {SegmentResult.CRASHED};
         try {
@@ -517,20 +596,20 @@ public class MinerService extends Service {
             p = pb.start();
             process = p;
             final Process proc = p;
-            final long deadline = System.currentTimeMillis() + durationMs;
+            final long deadline = SystemClock.elapsedRealtime() + durationMs;
 
             Thread watchdog = new Thread(() -> {
                 long lastTempCheck = 0;
                 while (proc.isAlive()) {
-                    long now = System.currentTimeMillis();
-                    if (stopRequested) {
-                        outcome[0] = SegmentResult.STOPPED;
-                        proc.destroy();
+                    long now = SystemClock.elapsedRealtime();
+                    if (stopRequested || minerFatal) {
+                        outcome[0] = minerFatal ? SegmentResult.FATAL : SegmentResult.STOPPED;
+                        destroyProcess(proc);
                         return;
                     }
                     if (now >= deadline) {
                         outcome[0] = SegmentResult.COMPLETED;
-                        proc.destroy();
+                        destroyProcess(proc);
                         return;
                     }
                     if (now - lastTempCheck >= 10_000L) {
@@ -539,7 +618,7 @@ public class MinerService extends Service {
                         if (temp > 0) batteryTempC = temp;
                         if (temp >= TEMP_PAUSE_C) {
                             outcome[0] = SegmentResult.HEAT_PAUSE;
-                            proc.destroy();
+                            destroyProcess(proc);
                             return;
                         }
                     }
@@ -565,10 +644,20 @@ public class MinerService extends Service {
             notifyUi();
             return SegmentResult.CRASHED;
         } finally {
-            if (p != null && p.isAlive()) p.destroyForcibly();
+            if (p != null && p.isAlive()) destroyProcess(p);
+            waitForProcessExit(p);
             process = null;
             speedValue = 0;
             poolConnected = false;
+        }
+        if (minerFatal) {
+            stopRequested = true;
+            prefs().edit().putBoolean(PREF_MINING_ACTIVE, false).apply();
+            statusKey = "error_miner_refused";
+            statusDetail = minerFatalDetail.isEmpty() ? "" : minerFatalDetail;
+            notifyUi();
+            alert(t("alert_miner_refused_title"), t("alert_miner_refused_body"));
+            return SegmentResult.FATAL;
         }
         if (stopRequested) return SegmentResult.STOPPED;
         return outcome[0];
@@ -576,6 +665,16 @@ public class MinerService extends Service {
 
     private void handleLine(String line) {
         if (line.isEmpty()) return;
+        if (isMinerRefusalOrFatal(line)) {
+            minerFatal = true;
+            minerFatalDetail = line;
+            addLog(line);
+            addLog(t("log_miner_refused"));
+            Process p = process;
+            if (p != null) destroyProcess(p);
+            notifyUi();
+            return;
+        }
         if (line.contains("new job")) poolConnected = true;
         Matcher sm = SPEED_RE.matcher(line);
         if (sm.find()) {
@@ -605,11 +704,86 @@ public class MinerService extends Service {
         notifyUi();
     }
 
+    /**
+     * Só recusas genuínas de rx/zecnero2 que não se recuperam com
+     * nova tentativa: algoritmo recusado, RandomX em modo leve, ou
+     * JIT/dataset rápido indisponível. Erros transitórios de rede,
+     * pool, TLS, DNS, socket ou desconexão NÃO entram aqui — esses
+     * seguem o reinício com espera crescente.
+     */
+    static boolean isMinerRefusalOrFatal(String line) {
+        if (line == null || line.isEmpty()) return false;
+        String l = line.toLowerCase(Locale.US);
+
+        boolean zecnero2 = l.contains("rx/zecnero2") || l.contains("randomx v2");
+        if (zecnero2 && (l.contains("is not mined") || l.contains("will not be mined"))) {
+            return true;
+        }
+        if (l.contains("randomx runs in light mode")) return true;
+        if (l.contains("only in fast mode with the jit")) return true;
+        if (l.contains("no shares are sent until then")) return true;
+        if (zecnero2 && l.contains("unsupported algorithm")) return true;
+        if (l.contains("dataset could not be allocated")
+                && (zecnero2 || l.contains("randomx"))) {
+            return true;
+        }
+        if ((l.contains("jit") && (l.contains("not available") || l.contains("unavailable")
+                || l.contains("refused") || l.contains("disabled")))
+                && (zecnero2 || l.contains("randomx"))) {
+            return true;
+        }
+        return false;
+    }
+
     private void stopMining() {
+        synchronized (SESSION_LOCK) {
+            if (running || stopping) stopping = true;
+        }
         stopRequested = true;
         Process p = process;
-        if (p != null) p.destroy();
+        if (p != null) destroyProcess(p);
         if (workerThread != null) workerThread.interrupt();
+    }
+
+    /**
+     * Pede o encerramento do xmrig e, se ele não sair em poucos
+     * segundos, força destroyForcibly() numa thread separada para não
+     * travar a troca de fase, a pausa térmica nem a parada.
+     */
+    private void destroyProcess(final Process p) {
+        if (p == null) return;
+        try { p.destroy(); } catch (Exception ignored) {}
+        Thread killer = new Thread(() -> {
+            try {
+                if (!p.waitFor(PROCESS_KILL_TIMEOUT_MS, TimeUnit.MILLISECONDS) && p.isAlive()) {
+                    p.destroyForcibly();
+                }
+            } catch (InterruptedException e) {
+                if (p.isAlive()) p.destroyForcibly();
+            } catch (Exception ignored) {
+                try { if (p.isAlive()) p.destroyForcibly(); } catch (Exception ignored2) {}
+            }
+        }, "miner-kill");
+        killer.setDaemon(true);
+        killer.start();
+    }
+
+    private void waitForProcessExit() {
+        waitForProcessExit(process);
+    }
+
+    private void waitForProcessExit(Process p) {
+        if (p == null) return;
+        try {
+            if (!p.waitFor(PROCESS_KILL_TIMEOUT_MS, TimeUnit.MILLISECONDS) && p.isAlive()) {
+                p.destroyForcibly();
+                p.waitFor(PROCESS_KILL_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            }
+        } catch (InterruptedException e) {
+            if (p.isAlive()) p.destroyForcibly();
+        } catch (Exception ignored) {
+            try { if (p.isAlive()) p.destroyForcibly(); } catch (Exception ignored2) {}
+        }
     }
 
     @Override
@@ -618,8 +792,8 @@ public class MinerService extends Service {
         // serviço, a retomada automática precisa saber que estava
         // minerando. Só o botão Parar (ACTION_STOP) limpa a marca.
         stopMining();
+        waitForProcessExit();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
-        running = false;
         super.onDestroy();
     }
 
@@ -691,7 +865,8 @@ public class MinerService extends Service {
 
     public static String elapsedText() {
         if (!running || startedAtMs == 0) return "00:00:00";
-        long s = (System.currentTimeMillis() - startedAtMs) / 1000;
+        long s = (SystemClock.elapsedRealtime() - startedAtMs) / 1000;
+        if (s < 0) s = 0;
         return String.format(Locale.US, "%02d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
     }
 }

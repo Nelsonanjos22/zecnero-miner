@@ -617,7 +617,8 @@
                         android:buttonTint="@color/seam_orange"
                         android:textColor="@color/text_main"
                         android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/light_mode_desc"
@@ -626,7 +627,8 @@
                         android:layout_marginStart="36dp"
                         android:lineSpacingMultiplier="1.25"
                         android:textColor="@color/text_muted"
-                        android:textSize="13sp" />
+                        android:textSize="13sp"
+                        android:visibility="gone" />
 
                     <CheckBox
                         android:id="@+id/boot_check"
