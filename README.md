@@ -88,9 +88,11 @@ no Gradle). Use `./build-apk.sh --debug` for a local test APK
 publication APK (`zecnero-miner-v1.6.apk`). Release signing reads the
 keystore path and passwords from environment variables (`RELEASE_KEYSTORE`,
 `RELEASE_KEY_ALIAS`, `RELEASE_KEYSTORE_PASS`, `RELEASE_KEY_PASS`); the key
-itself is never in this repository. `--release` fails immediately if any of
-those variables is missing, if `libxmrig.so` is absent, or if
-`LIBXMRIG_SHA256` / `RELEASE_CERT_SHA256` are set and do not match. After
+itself is never in this repository. `--release` also requires
+`LIBXMRIG_SHA256` and fails immediately if any of those variables is
+missing, if `libxmrig.so` is absent, if the `libxmrig.so` hash does not
+match `LIBXMRIG_SHA256`, or if `RELEASE_CERT_SHA256` is set and does not
+match. After
 signing, the release build writes `zecnero-miner-v1.6.apk.sha256` and prints
 the signing certificate SHA-256 fingerprint. The embedded miner binary
 (`libxmrig.so`) is cross-compiled from the official xmrig-zecnero source

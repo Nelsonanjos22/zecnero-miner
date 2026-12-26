@@ -6,7 +6,8 @@
 # Uso:
 #   ./build-apk.sh --debug     APK de teste, chave de debug, nome distinto
 #   ./build-apk.sh --release   APK de publicação; falha se faltar chave,
-#                              senha ou libxmrig.so. Nunca cai no modo debug.
+#                              senha, libxmrig.so ou LIBXMRIG_SHA256.
+#                              Nunca cai no modo debug.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -30,7 +31,8 @@ done
 if [ -z "$MODE" ]; then
   echo "ERRO: informe --release ou --debug." >&2
   echo "  --release  exige RELEASE_KEYSTORE, RELEASE_KEY_ALIAS," >&2
-  echo "             RELEASE_KEYSTORE_PASS e RELEASE_KEY_PASS, e libxmrig.so." >&2
+  echo "             RELEASE_KEYSTORE_PASS, RELEASE_KEY_PASS," >&2
+  echo "             LIBXMRIG_SHA256 e libxmrig.so." >&2
   echo "  --debug    assina com a chave de debug local (somente teste)." >&2
   exit 1
 fi
@@ -49,14 +51,14 @@ LIBXMRIG="app/src/main/jniLibs/arm64-v8a/libxmrig.so"
 
 if [ "$MODE" = "release" ]; then
   missing=0
-  for var in RELEASE_KEYSTORE RELEASE_KEY_ALIAS RELEASE_KEYSTORE_PASS RELEASE_KEY_PASS; do
+  for var in RELEASE_KEYSTORE RELEASE_KEY_ALIAS RELEASE_KEYSTORE_PASS RELEASE_KEY_PASS LIBXMRIG_SHA256; do
     if [ -z "${!var:-}" ]; then
       echo "ERRO: modo --release exige a variável $var." >&2
       missing=1
     fi
   done
   if [ "$missing" -ne 0 ]; then
-    echo "O build de release NÃO cai na chave de debug. Defina as quatro variáveis e tente de novo." >&2
+    echo "O build de release NÃO cai na chave de debug. Defina as variáveis de assinatura e LIBXMRIG_SHA256 e tente de novo." >&2
     exit 1
   fi
   if [ ! -f "$RELEASE_KEYSTORE" ]; then
@@ -67,20 +69,19 @@ if [ "$MODE" = "release" ]; then
     echo "ERRO: modo --release exige $LIBXMRIG (binário do minerador)." >&2
     exit 1
   fi
-  if [ -n "${LIBXMRIG_SHA256:-}" ]; then
-    actual_lib_sha="$(sha256sum "$LIBXMRIG" | awk '{print $1}')"
-    expected_lib_sha="$(printf '%s' "$LIBXMRIG_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]')"
-    if [ "$actual_lib_sha" != "$expected_lib_sha" ]; then
-      echo "ERRO: SHA-256 de libxmrig.so não confere." >&2
-      echo "  esperado: $expected_lib_sha" >&2
-      echo "  obtido:   $actual_lib_sha" >&2
-      exit 1
-    fi
-    echo "libxmrig.so SHA-256 conferido: $actual_lib_sha"
-  else
-    echo "libxmrig.so SHA-256: $(sha256sum "$LIBXMRIG" | awk '{print $1}')"
-    echo "(defina LIBXMRIG_SHA256 para exigir um hash específico)"
+  actual_lib_sha="$(sha256sum "$LIBXMRIG" | awk '{print $1}')"
+  expected_lib_sha="$(printf '%s' "$LIBXMRIG_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]')"
+  if [ -z "$expected_lib_sha" ]; then
+    echo "ERRO: modo --release exige a variável LIBXMRIG_SHA256." >&2
+    exit 1
   fi
+  if [ "$actual_lib_sha" != "$expected_lib_sha" ]; then
+    echo "ERRO: SHA-256 de libxmrig.so não confere." >&2
+    echo "  esperado: $expected_lib_sha" >&2
+    echo "  obtido:   $actual_lib_sha" >&2
+    exit 1
+  fi
+  echo "libxmrig.so SHA-256 conferido: $actual_lib_sha"
   OUT_APK="$RELEASE_APK"
 else
   OUT_APK="$DEBUG_APK"

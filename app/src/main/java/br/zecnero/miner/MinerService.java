@@ -705,27 +705,33 @@ public class MinerService extends Service {
     }
 
     /**
-     * Recusa do rx/zecnero2 (modo leve / sem JIT / sem dataset) e
-     * linhas fatais do xmrig. Sem isso o serviço ficaria "minerando"
-     * sem enviar nenhum share.
+     * Só recusas genuínas de rx/zecnero2 que não se recuperam com
+     * nova tentativa: algoritmo recusado, RandomX em modo leve, ou
+     * JIT/dataset rápido indisponível. Erros transitórios de rede,
+     * pool, TLS, DNS, socket ou desconexão NÃO entram aqui — esses
+     * seguem o reinício com espera crescente.
      */
     static boolean isMinerRefusalOrFatal(String line) {
         if (line == null || line.isEmpty()) return false;
         String l = line.toLowerCase(Locale.US);
-        if (l.contains("is not mined") || l.contains("will not be mined")) return true;
-        if (l.contains("no shares are sent")) return true;
-        if (l.contains("randomx runs in light mode")) return true;
-        if (l.contains("only in fast mode with the jit")) return true;
-        if (l.contains("no randomx vm")) return true;
-        if (l.contains("login failed") || l.contains("invalid user")) return true;
-        if (l.contains("unknown algorithm") || l.contains("invalid algorithm")) return true;
-        if (l.contains("fatal error") || l.contains("fatal:")) return true;
-        // XMRig marca erros com "error" no canal (ex.: "net error").
-        if (l.contains("] ") && (l.contains(" error ") || l.contains("\terror\t")
-                || l.matches(".*\\berror\\b.*failed.*"))) {
+
+        boolean zecnero2 = l.contains("rx/zecnero2") || l.contains("randomx v2");
+        if (zecnero2 && (l.contains("is not mined") || l.contains("will not be mined"))) {
             return true;
         }
-        if (l.startsWith("error") || l.contains("] error")) return true;
+        if (l.contains("randomx runs in light mode")) return true;
+        if (l.contains("only in fast mode with the jit")) return true;
+        if (l.contains("no shares are sent until then")) return true;
+        if (zecnero2 && l.contains("unsupported algorithm")) return true;
+        if (l.contains("dataset could not be allocated")
+                && (zecnero2 || l.contains("randomx"))) {
+            return true;
+        }
+        if ((l.contains("jit") && (l.contains("not available") || l.contains("unavailable")
+                || l.contains("refused") || l.contains("disabled")))
+                && (zecnero2 || l.contains("randomx"))) {
+            return true;
+        }
         return false;
     }
 
