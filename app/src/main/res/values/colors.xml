@@ -2,7 +2,6 @@
 <resources>
     <color name="seam_orange">#F26822</color>
     <color name="night">#1F1F1F</color>
-    <color name="ink">#141414</color>
     <color name="panel">#242424</color>
     <color name="edge">#3A3A3A</color>
     <color name="charcoal">#4D4D4D</color>

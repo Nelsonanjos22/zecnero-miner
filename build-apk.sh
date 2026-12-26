@@ -50,18 +50,37 @@ else
   echo "AVISO: libxmrig.so ausente — APK sem binário do minerador."
 fi
 
-echo "== zipalign + assinatura (debug) =="
+echo "== zipalign + assinatura =="
 "$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
-KEYSTORE="${KEYSTORE:-$HOME/workspace/tools/debug.keystore}"
-if [ ! -f "$KEYSTORE" ]; then
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" \
-    -storepass android -keypass android -alias androiddebugkey \
-    -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+# Assinatura de release (desde a v1.6): defina RELEASE_KEYSTORE,
+# RELEASE_KEY_ALIAS, RELEASE_KEYSTORE_PASS e RELEASE_KEY_PASS no
+# ambiente. A chave fica FORA do repositório — nunca suba .jks/.keystore
+# nem senhas para o GitHub. Sem essas variáveis, assina com a chave de
+# debug local (só para teste; o Android recusa atualizar um APK de
+# release com um de debug e vice-versa).
+if [ -n "${RELEASE_KEYSTORE:-}" ]; then
+  : "${RELEASE_KEY_ALIAS:?defina RELEASE_KEY_ALIAS}"
+  : "${RELEASE_KEYSTORE_PASS:?defina RELEASE_KEYSTORE_PASS}"
+  : "${RELEASE_KEY_PASS:?defina RELEASE_KEY_PASS}"
+  "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" \
+    --ks-pass "pass:$RELEASE_KEYSTORE_PASS" \
+    --ks-key-alias "$RELEASE_KEY_ALIAS" \
+    --key-pass "pass:$RELEASE_KEY_PASS" \
+    --out zecnero-miner.apk "$BUILD/aligned.apk"
+  echo "assinado com a chave de release ($RELEASE_KEY_ALIAS)"
+else
+  KEYSTORE="${KEYSTORE:-$HOME/workspace/tools/debug.keystore}"
+  if [ ! -f "$KEYSTORE" ]; then
+    "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" \
+      -storepass android -keypass android -alias androiddebugkey \
+      -keyalg RSA -keysize 2048 -validity 10000 \
+      -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+  fi
+  "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
+    --ks-key-alias androiddebugkey --key-pass pass:android \
+    --out zecnero-miner.apk "$BUILD/aligned.apk"
+  echo "AVISO: assinado com chave DEBUG (defina RELEASE_KEYSTORE para release)"
 fi
-"$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
-  --ks-key-alias androiddebugkey --key-pass pass:android \
-  --out zecnero-miner.apk "$BUILD/aligned.apk"
 
 "$BT/apksigner" verify --verbose zecnero-miner.apk | head -5
 ls -lh zecnero-miner.apk

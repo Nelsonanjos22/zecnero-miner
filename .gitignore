@@ -1,0 +1,8 @@
+# Nunca subir chave de assinatura nem senhas
+*.jks
+*.keystore
+*credentials*
+# Saídas de build
+build/
+*.apk
+*.apk.idsig
