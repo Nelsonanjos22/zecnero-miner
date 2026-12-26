@@ -238,11 +238,14 @@ public class MainActivity extends Activity {
 
         SharedPreferences prefs = getSharedPreferences(Strings.PREFS, MODE_PRIVATE);
         addressInput.setText(prefs.getString("address", ""));
-        lightModeCheck.setChecked(prefs.getBoolean(MinerService.PREF_LIGHT_MODE, false));
+        // Modo leve desligado na v1.6: rx/zecnero2 na mainnet exige
+        // RandomX rápido com JIT e, em modo leve, não envia shares.
+        lightModeCheck.setChecked(false);
+        lightModeCheck.setEnabled(false);
+        lightModeCheck.setVisibility(View.GONE);
+        lightModeDesc.setVisibility(View.GONE);
+        prefs.edit().putBoolean(MinerService.PREF_LIGHT_MODE, false).apply();
         bootCheck.setChecked(prefs.getBoolean(MinerService.PREF_BOOT_START, false));
-        lightModeCheck.setOnCheckedChangeListener((v, checked) ->
-                getSharedPreferences(Strings.PREFS, MODE_PRIVATE).edit()
-                        .putBoolean(MinerService.PREF_LIGHT_MODE, checked).apply());
         bootCheck.setOnCheckedChangeListener((v, checked) ->
                 getSharedPreferences(Strings.PREFS, MODE_PRIVATE).edit()
                         .putBoolean(MinerService.PREF_BOOT_START, checked).apply());
@@ -278,7 +281,7 @@ public class MainActivity extends Activity {
         selectTab(TAB_MINER);
 
         toggleButton.setOnClickListener(v -> {
-            if (MinerService.running) {
+            if (MinerService.running || MinerService.stopping) {
                 startService(new Intent(this, MinerService.class)
                         .setAction(MinerService.ACTION_STOP));
             } else {
@@ -287,10 +290,16 @@ public class MainActivity extends Activity {
         });
         updateButton.setOnClickListener(v -> checkForUpdate());
         poolPageButton.setOnClickListener(v -> {
-            String address = currentAddress();
-            String url = Config.isValidAddress(address)
-                    ? "https://pool.zecnero.org/miner/" + address
-                    : "https://pool.zecnero.org/";
+            int idx = shownPoolIndex();
+            String url;
+            if (idx == 1) {
+                url = Pools.ALL[1].dashboardUrl;
+            } else {
+                String address = currentAddress();
+                url = Config.isValidAddress(address)
+                        ? "https://pool.zecnero.org/miner/" + address
+                        : Pools.ALL[0].dashboardUrl;
+            }
             startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         });
 
@@ -352,6 +361,8 @@ public class MainActivity extends Activity {
         updateButton.setText(t("check_update"));
         lightModeCheck.setText(t("light_mode_label"));
         lightModeDesc.setText(t("light_mode_desc"));
+        lightModeCheck.setVisibility(View.GONE);
+        lightModeDesc.setVisibility(View.GONE);
         bootCheck.setText(t("boot_label"));
         bootDesc.setText(t("boot_desc"));
         batteryOptDesc.setText(t("battery_opt_desc"));
@@ -385,7 +396,7 @@ public class MainActivity extends Activity {
                 .putString("address", address)
                 .putInt("threads_index", threadsIdx)
                 .putInt("pool_index", poolIndex)
-                .putBoolean(MinerService.PREF_LIGHT_MODE, lightModeCheck.isChecked())
+                .putBoolean(MinerService.PREF_LIGHT_MODE, false)
                 .apply();
 
         Intent intent = new Intent(this, MinerService.class)
@@ -393,7 +404,7 @@ public class MainActivity extends Activity {
                 .putExtra(MinerService.EXTRA_ADDRESS, address)
                 .putExtra(MinerService.EXTRA_THREADS, THREAD_OPTIONS[threadsIdx])
                 .putExtra(MinerService.EXTRA_POOL_INDEX, poolIndex)
-                .putExtra(MinerService.EXTRA_LIGHT_MODE, lightModeCheck.isChecked());
+                .putExtra(MinerService.EXTRA_LIGHT_MODE, false);
         if (Build.VERSION.SDK_INT >= 26) {
             startForegroundService(intent);
         } else {
@@ -646,7 +657,7 @@ public class MainActivity extends Activity {
 
     private void refresh() {
         if (toggleButton == null) return;
-        boolean running = MinerService.running;
+        boolean running = MinerService.running || MinerService.stopping;
         toggleButton.setText(running ? t("stop") : t("mine"));
         // Minerar: Seam Orange com texto Night. Parar: cartão escuro, borda/texto laranja.
         toggleButton.setBackgroundResource(running
@@ -667,7 +678,9 @@ public class MainActivity extends Activity {
         }
         addressInput.setEnabled(!running);
         threadsSpinner.setEnabled(!running);
-        lightModeCheck.setEnabled(!running);
+        lightModeCheck.setEnabled(false);
+        lightModeCheck.setVisibility(View.GONE);
+        lightModeDesc.setVisibility(View.GONE);
         batteryOptButton.setText(ignoringBatteryOptimization()
                 ? t("battery_opt_done") : t("battery_opt_button"));
         float temp = MinerService.running
@@ -711,7 +724,7 @@ public class MainActivity extends Activity {
         poolDot.setBackgroundResource(connected
                 ? R.drawable.dot_green : R.drawable.dot_off);
         poolStateText.setText(connected ? t("connected") : t("disconnected"));
-        poolStateText.setTextColor(connected ? 0xFF3DDC84 : 0xFF7A7A7A);
+        poolStateText.setTextColor(connected ? 0xFFF26822 : 0xFF7A7A7A);
         poolPingText.setText(pingMs >= 0 && pingPoolIndex == shownPool
                 ? String.format(t("ping"), pingMs) : t("ping_unknown"));
         double minPayout = Pools.ALL[shownPool].minPayout;
@@ -724,12 +737,17 @@ public class MainActivity extends Activity {
             payoutProgress.setVisibility(View.VISIBLE);
             payoutProgress.setProgress((int) Math.min(1000,
                     Math.round(poolBalanceZmr / minPayout * 1000)));
+        } else if (shownPool == 1) {
+            payoutText.setText(String.format(t("payout_min_only"),
+                    String.format(Locale.US, "%.1f", minPayout))
+                    + "\n" + t("payout_rabid_note"));
+            payoutProgress.setVisibility(View.GONE);
         } else {
             payoutText.setText(String.format(t("payout_min_only"),
                     String.format(Locale.US, "%.1f", minPayout)));
             payoutProgress.setVisibility(View.GONE);
         }
-        poolPageButton.setVisibility(shownPool == 0 ? View.VISIBLE : View.GONE);
+        poolPageButton.setVisibility(View.VISIBLE);
         for (int i = 0; i < poolChecks.length; i++) {
             poolChecks[i].setBackgroundResource(i == poolIndex
                     ? R.drawable.dot_on : R.drawable.dot_off);
