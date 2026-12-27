@@ -15,10 +15,19 @@ public final class Strings {
     public static final String PREFS = "zecnero_miner";
     public static final String PREF_LANG = "language";
 
+    /**
+     * Idioma atual: o escolhido manualmente em Ajustes; se o usuário
+     * nunca escolheu, segue o idioma do celular (pt/en/es/ru) e, para
+     * qualquer outro idioma do sistema, cai para português.
+     */
     public static String currentLang(Context ctx) {
         SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String lang = p.getString(PREF_LANG, "pt");
-        for (String c : CODES) if (c.equals(lang)) return lang;
+        String lang = p.getString(PREF_LANG, null);
+        if (lang != null) {
+            for (String c : CODES) if (c.equals(lang)) return lang;
+        }
+        String system = java.util.Locale.getDefault().getLanguage();
+        for (String c : CODES) if (c.equals(system)) return system;
         return "pt";
     }
 
@@ -246,6 +255,146 @@ public final class Strings {
             "ERROR running miner: ",
             "ERROR al ejecutar el minero: ",
             "ОШИБКА запуска майнера: ");
+        // ---- v1.6 ----
+        put("temperature_card",
+            "Temperatura", "Temperature", "Temperatura", "Температура");
+        put("temperature_value",
+            "%.0f °C", "%.0f °C", "%.0f °C", "%.0f °C");
+        put("paused_heat",
+            "Pausado por calor (retoma ao esfriar)",
+            "Paused due to heat (resumes when cooler)",
+            "Pausado por calor (se reanuda al enfriarse)",
+            "Пауза из-за нагрева (продолжится после охлаждения)");
+        put("restarting",
+            "Minerador caiu, reiniciando...",
+            "Miner crashed, restarting...",
+            "El minero se detuvo, reiniciando...",
+            "Майнер остановился, перезапуск...");
+        put("log_heat_pause",
+            "Temperatura alta (%.0f °C): mineração pausada para proteger o aparelho. Retoma abaixo de 40 °C.",
+            "High temperature (%.0f °C): mining paused to protect the phone. Resumes below 40 °C.",
+            "Temperatura alta (%.0f °C): minería pausada para proteger el equipo. Se reanuda por debajo de 40 °C.",
+            "Высокая температура (%.0f °C): майнинг приостановлен для защиты телефона. Продолжится ниже 40 °C.");
+        put("log_heat_resume",
+            "Aparelho esfriou (%.0f °C): retomando a mineração.",
+            "Phone cooled down (%.0f °C): resuming mining.",
+            "El equipo se enfrió (%.0f °C): reanudando la minería.",
+            "Телефон остыл (%.0f °C): майнинг продолжается.");
+        put("log_crash_restart",
+            "Minerador parou inesperadamente. Reiniciando a mesma fase em %d s (o ciclo da taxa de 1%% não é antecipado).",
+            "Miner stopped unexpectedly. Restarting the same phase in %d s (the 1%% fee cycle is not advanced).",
+            "El minero se detuvo inesperadamente. Reiniciando la misma fase en %d s (el ciclo de la comisión del 1%% no se adelanta).",
+            "Майнер неожиданно остановился. Перезапуск той же фазы через %d с (цикл комиссии 1%% не сдвигается).");
+        put("log_light_mode",
+            "Modo leve de memória desligado nesta versão: rx/zecnero2 só minera em modo rápido com JIT.",
+            "Light memory mode is off in this version: rx/zecnero2 only mines in fast mode with the JIT.",
+            "Modo ligero de memoria desactivado en esta versión: rx/zecnero2 solo mina en modo rápido con JIT.",
+            "Лёгкий режим памяти в этой версии выключен: rx/zecnero2 майнит только в быстром режиме с JIT.");
+        put("log_miner_refused",
+            "ERRO: o minerador recusou o trabalho (modo leve, falta de RAM ou JIT indisponível). Nenhum share seria enviado.",
+            "ERROR: the miner refused the job (light mode, not enough RAM, or JIT unavailable). No shares would be sent.",
+            "ERROR: el minero rechazó el trabajo (modo ligero, poca RAM o JIT no disponible). No se enviaría ningún share.",
+            "ОШИБКА: майнер отклонил задание (лёгкий режим, мало ОЗУ или JIT недоступен). Shares не отправлялись бы.");
+        put("log_heat_no_reading",
+            "Sem leitura de temperatura durante a pausa por calor: a mineração permanece pausada.",
+            "No temperature reading during the heat pause: mining stays paused.",
+            "Sin lectura de temperatura durante la pausa por calor: la minería permanece pausada.",
+            "Нет показания температуры во время паузы из-за нагрева: майнинг остаётся на паузе.");
+        put("log_fgs_denied",
+            "O Android recusou iniciar o serviço de mineração em segundo plano. Abra o app e toque em Minerar.",
+            "Android refused to start the mining service in the background. Open the app and tap Start mining.",
+            "Android rechazó iniciar el servicio de minería en segundo plano. Abre la app y toca Minar.",
+            "Android отказал в запуске службы майнинга в фоне. Откройте приложение и нажмите «Майнить».");
+        put("alert_channel_name",
+            "Alertas do minerador", "Miner alerts",
+            "Alertas del minero", "Оповещения майнера");
+        put("alert_channel_desc",
+            "Avisa se a mineração parar ou pausar por calor",
+            "Warns if mining stops or pauses due to heat",
+            "Avisa si la minería se detiene o se pausa por calor",
+            "Предупреждает, если майнинг остановится или встанет на паузу из-за нагрева");
+        put("alert_stopped_title",
+            "Mineração interrompida", "Mining interrupted",
+            "Minería interrumpida", "Майнинг прерван");
+        put("alert_stopped_body",
+            "O minerador parou e está sendo reiniciado automaticamente.",
+            "The miner stopped and is being restarted automatically.",
+            "El minero se detuvo y se está reiniciando automáticamente.",
+            "Майнер остановился и автоматически перезапускается.");
+        put("alert_heat_title",
+            "Mineração pausada por calor", "Mining paused due to heat",
+            "Minería pausada por calor", "Майнинг на паузе из-за нагрева");
+        put("alert_heat_body",
+            "Temperatura alta no aparelho. A mineração retoma sozinha quando esfriar.",
+            "Phone temperature is high. Mining resumes by itself when it cools down.",
+            "Temperatura alta en el equipo. La minería se reanuda sola cuando se enfríe.",
+            "Высокая температура телефона. Майнинг продолжится сам после охлаждения.");
+        put("light_mode_label",
+            "Modo leve de memória (indisponível)",
+            "Light memory mode (unavailable)",
+            "Modo ligero de memoria (no disponible)",
+            "Лёгкий режим памяти (недоступен)");
+        put("light_mode_desc",
+            "Desligado na v1.6: na mainnet o rx/zecnero2 só minera em modo rápido com JIT. Em modo leve o minerador não envia shares.",
+            "Off in v1.6: on mainnet, rx/zecnero2 only mines in fast mode with the JIT. In light mode the miner sends no shares.",
+            "Desactivado en la v1.6: en mainnet, rx/zecnero2 solo mina en modo rápido con JIT. En modo ligero el minero no envía shares.",
+            "В v1.6 выключено: в mainnet rx/zecnero2 майнит только в быстром режиме с JIT. В лёгком режиме майнер не отправляет shares.");
+        put("payout_rabid_note",
+            "O ZMR minerado fica na Rabid Pool até atingir o pagamento mínimo.",
+            "Mined ZMR stays on Rabid Pool until the minimum payout is reached.",
+            "El ZMR minado permanece en Rabid Pool hasta alcanzar el pago mínimo.",
+            "Намайненный ZMR остаётся на Rabid Pool до минимальной выплаты.");
+        put("error_fgs",
+            "Não foi possível iniciar a mineração em segundo plano",
+            "Could not start mining in the background",
+            "No se pudo iniciar la minería en segundo plano",
+            "Не удалось запустить майнинг в фоне");
+        put("error_miner_refused",
+            "Minerador recusou o trabalho: ",
+            "Miner refused the job: ",
+            "El minero rechazó el trabajo: ",
+            "Майнер отклонил задание: ");
+        put("alert_fgs_title",
+            "Mineração não iniciou", "Mining did not start",
+            "La minería no empezó", "Майнинг не запустился");
+        put("alert_fgs_body",
+            "Abra o Zecnero Miner e toque em Minerar. O Android bloqueou o início automático.",
+            "Open Zecnero Miner and tap Start mining. Android blocked the automatic start.",
+            "Abre Zecnero Miner y toca Minar. Android bloqueó el inicio automático.",
+            "Откройте Zecnero Miner и нажмите «Майнить». Android заблокировал автозапуск.");
+        put("alert_miner_refused_title",
+            "Mineração interrompida", "Mining stopped",
+            "Minería detenida", "Майнинг остановлен");
+        put("alert_miner_refused_body",
+            "O minerador recusou o trabalho e nenhum share seria enviado. Confira o registro no app.",
+            "The miner refused the job and no shares would be sent. Check the in-app log.",
+            "El minero rechazó el trabajo y no se enviaría ningún share. Revisa el registro en la app.",
+            "Майнер отклонил задание, shares не отправлялись бы. Проверьте журнал в приложении.");
+        put("boot_label",
+            "Iniciar ao ligar o celular",
+            "Start when the phone boots",
+            "Iniciar al encender el celular",
+            "Запуск при включении телефона");
+        put("boot_desc",
+            "Se o celular reiniciar, a mineração volta sozinha com o último endereço, núcleos e pool usados.",
+            "If the phone restarts, mining resumes by itself with the last address, threads and pool used.",
+            "Si el celular se reinicia, la minería vuelve sola con la última dirección, núcleos y pool usados.",
+            "Если телефон перезагрузится, майнинг продолжится сам с последним адресом, потоками и пулом.");
+        put("battery_opt_button",
+            "Ignorar otimização de bateria",
+            "Ignore battery optimization",
+            "Ignorar optimización de batería",
+            "Игнорировать оптимизацию батареи");
+        put("battery_opt_done",
+            "Otimização de bateria já desativada para este app",
+            "Battery optimization already off for this app",
+            "Optimización de batería ya desactivada para esta app",
+            "Оптимизация батареи уже отключена для этого приложения");
+        put("battery_opt_desc",
+            "Recomendado para minerar por muitas horas sem o Android encerrar o app.",
+            "Recommended so Android does not kill the app during long mining sessions.",
+            "Recomendado para minar durante muchas horas sin que Android cierre la app.",
+            "Рекомендуется, чтобы Android не закрывал приложение при долгом майнинге.");
     }
 
     private static void put(String key, String pt, String en, String es, String ru) {

@@ -20,8 +20,8 @@ public final class Config {
             "nu1vx9u32ea63hrj0wlm0tggjurwzyff7zjssjh2mlxjctv6g9wdedz2ve9qgu6j3ak25tqn4y2qy70q68peksh6yk00xlxxu6wyy43l7m9";
 
     /** Versão atual do app (manter igual ao AndroidManifest). */
-    public static final int VERSION_CODE = 6;
-    public static final String VERSION_NAME = "1.5";
+    public static final int VERSION_CODE = 7;
+    public static final String VERSION_NAME = "1.6";
 
     /**
      * URL consultada pelo botão "Verificar atualização": a API pública do
@@ -54,9 +54,53 @@ public final class Config {
         return isValidAddress(DEV_ADDRESS);
     }
 
+    /**
+     * Validação completa do endereço unificado Zecnero (nu1...):
+     * formato bech32m (BIP-350) com HRP "nu", incluindo a conferência
+     * do checksum de 6 caracteres (constante 0x2bc830a3). Um erro de
+     * digitação em qualquer caractere faz o checksum falhar, então o
+     * usuário nunca minera para um endereço inválido por engano.
+     * Apenas minúsculas, como emitido pelas carteiras.
+     */
+    private static final String BECH32_CHARSET =
+            "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    private static final int BECH32M_CONST = 0x2bc830a3;
+
     public static boolean isValidAddress(String addr) {
         if (addr == null) return false;
         String a = addr.trim();
-        return a.startsWith("nu1") && a.length() >= 100 && a.matches("[a-z0-9]+");
+        // "nu1" + dados + checksum de 6; endereços unificados reais têm
+        // bem mais que 30 caracteres (o de Orchard tem 107 no total).
+        if (!a.startsWith("nu1") || a.length() < 30 || a.length() > 200) {
+            return false;
+        }
+        String data = a.substring(3);
+        int[] values = new int[data.length()];
+        for (int i = 0; i < data.length(); i++) {
+            int v = BECH32_CHARSET.indexOf(data.charAt(i));
+            if (v < 0) return false;
+            values[i] = v;
+        }
+        return bech32Polymod("nu", values) == BECH32M_CONST;
+    }
+
+    private static int bech32Polymod(String hrp, int[] data) {
+        int chk = 1;
+        int[] gen = {0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3};
+        // hrpExpand: parte alta, zero, parte baixa dos caracteres do HRP.
+        for (int i = 0; i < hrp.length(); i++) chk = polymodStep(chk, hrp.charAt(i) >> 5, gen);
+        chk = polymodStep(chk, 0, gen);
+        for (int i = 0; i < hrp.length(); i++) chk = polymodStep(chk, hrp.charAt(i) & 31, gen);
+        for (int v : data) chk = polymodStep(chk, v, gen);
+        return chk;
+    }
+
+    private static int polymodStep(int chk, int value, int[] gen) {
+        int top = chk >>> 25;
+        chk = ((chk & 0x1ffffff) << 5) ^ value;
+        for (int i = 0; i < 5; i++) {
+            if (((top >>> i) & 1) == 1) chk ^= gen[i];
+        }
+        return chk;
     }
 }
