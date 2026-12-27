@@ -22,8 +22,10 @@ in the background with the screen off (foreground service + wake-lock).
 
 1. Download `zecnero-miner-v1.6.apk` from the
    [latest release](https://github.com/Nelsonanjos22/zecnero-miner/releases).
-   SHA-256 of the signed v1.6 APK: **paste the final Release hash here after
-   `./build-apk.sh --release` writes `zecnero-miner-v1.6.apk.sha256`**.
+   SHA-256 of the signed v1.6 APK:
+   `49d9fe0ef37e23d98fec56278d0b18abc1fad8ca456c1ba19e6980f70aa21a66`.
+   Signing certificate (`CN=Zecnero Miner, O=Zecnero, C=BR`) SHA-256:
+   `a56be8eb8f5317487eb0fdd51eeda1294f37926ce77b82f21b7283465f31c6b1`.
    Do not use a hash from an earlier unsigned or debug build.
 2. On a computer, verify the download before installing:
 
@@ -114,8 +116,10 @@ principal e auditável no código-fonte público deste repositório.
 
 1. Baixe `zecnero-miner-v1.6.apk` na
    [release mais recente](https://github.com/Nelsonanjos22/zecnero-miner/releases).
-   SHA-256 do APK v1.6 assinado: **cole aqui o hash final da Release depois
-   que `./build-apk.sh --release` gravar `zecnero-miner-v1.6.apk.sha256`**.
+   SHA-256 do APK v1.6 assinado:
+   `49d9fe0ef37e23d98fec56278d0b18abc1fad8ca456c1ba19e6980f70aa21a66`.
+   SHA-256 do certificado de assinatura (`CN=Zecnero Miner, O=Zecnero, C=BR`):
+   `a56be8eb8f5317487eb0fdd51eeda1294f37926ce77b82f21b7283465f31c6b1`.
    Não use um hash de build anterior, não assinado ou de debug.
 2. No computador, confira o arquivo antes de instalar:
 
