@@ -20,8 +20,8 @@ public final class Config {
             "nu1vx9u32ea63hrj0wlm0tggjurwzyff7zjssjh2mlxjctv6g9wdedz2ve9qgu6j3ak25tqn4y2qy70q68peksh6yk00xlxxu6wyy43l7m9";
 
     /** Versão atual do app (manter igual ao AndroidManifest). */
-    public static final int VERSION_CODE = 7;
-    public static final String VERSION_NAME = "1.6";
+    public static final int VERSION_CODE = 8;
+    public static final String VERSION_NAME = "1.6.1";
 
     /**
      * URL consultada pelo botão "Verificar atualização": a API pública do

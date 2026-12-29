@@ -132,6 +132,11 @@ public final class Strings {
             "Ver na página da pool", "View on pool page",
             "Ver en la página de la pool", "Открыть страницу пула");
         put("version_label", "Versão", "Version", "Versión", "Версия");
+        put("independent_notice",
+            "O Zecnero Miner é um projeto independente da comunidade. Não é feito, revisado nem endossado pela equipe da Zecnero.",
+            "Zecnero Miner is an independent community project. It is not made, reviewed or endorsed by the Zecnero team.",
+            "Zecnero Miner es un proyecto independiente de la comunidad. No está hecho, revisado ni respaldado por el equipo de Zecnero.",
+            "Zecnero Miner — независимый проект сообщества. Он не создан, не проверялся и не одобрен командой Zecnero.");
         put("about_credits",
             "Minerador embutido: xmrig-zecnero (código aberto, GPL-3.0), algoritmo rx/zecnero2. Este app apenas facilita o uso em celulares Android parados.",
             "Built-in miner: xmrig-zecnero (open source, GPL-3.0), rx/zecnero2 algorithm. This app simply makes it easy to use on spare Android phones.",

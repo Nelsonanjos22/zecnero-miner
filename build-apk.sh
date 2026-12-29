@@ -5,8 +5,11 @@
 #
 # Uso:
 #   ./build-apk.sh --debug     APK de teste, chave de debug, nome distinto
-#   ./build-apk.sh --release   APK de publicação; falha se faltar chave,
-#                              senha, libxmrig.so ou LIBXMRIG_SHA256.
+#   ./build-apk.sh --unsigned  APK de publicação SEM assinatura, para o
+#                              dono assinar no celular. Exige libxmrig.so
+#                              e LIBXMRIG_SHA256. Não pede chave.
+#   ./build-apk.sh --release   APK de publicação assinado; falha se faltar
+#                              chave, senha, libxmrig.so ou LIBXMRIG_SHA256.
 #                              Nunca cai no modo debug.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -15,25 +18,28 @@ MODE=""
 for arg in "$@"; do
   case "$arg" in
     --release) MODE=release ;;
+    --unsigned) MODE=unsigned ;;
     --debug) MODE=debug ;;
     -h|--help)
-      echo "Uso: $0 --release | --debug"
+      echo "Uso: $0 --release | --unsigned | --debug"
       exit 0
       ;;
     *)
       echo "ERRO: argumento desconhecido: $arg" >&2
-      echo "Uso: $0 --release | --debug" >&2
+      echo "Uso: $0 --release | --unsigned | --debug" >&2
       exit 1
       ;;
   esac
 done
 
 if [ -z "$MODE" ]; then
-  echo "ERRO: informe --release ou --debug." >&2
-  echo "  --release  exige RELEASE_KEYSTORE, RELEASE_KEY_ALIAS," >&2
-  echo "             RELEASE_KEYSTORE_PASS, RELEASE_KEY_PASS," >&2
-  echo "             LIBXMRIG_SHA256 e libxmrig.so." >&2
-  echo "  --debug    assina com a chave de debug local (somente teste)." >&2
+  echo "ERRO: informe --release, --unsigned ou --debug." >&2
+  echo "  --release   exige RELEASE_KEYSTORE, RELEASE_KEY_ALIAS," >&2
+  echo "              RELEASE_KEYSTORE_PASS, RELEASE_KEY_PASS," >&2
+  echo "              LIBXMRIG_SHA256 e libxmrig.so." >&2
+  echo "  --unsigned  exige LIBXMRIG_SHA256 e libxmrig.so;" >&2
+  echo "              gera APK alinhado sem assinatura." >&2
+  echo "  --debug     assina com a chave de debug local (somente teste)." >&2
   exit 1
 fi
 
@@ -44,10 +50,35 @@ ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar"
 export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 
-VERSION_NAME="1.6"
+VERSION_NAME="1.6.1"
 RELEASE_APK="zecnero-miner-v${VERSION_NAME}.apk"
+UNSIGNED_APK="zecnero-miner-v${VERSION_NAME}-unsigned.apk"
 DEBUG_APK="zecnero-miner-v${VERSION_NAME}-debug.apk"
 LIBXMRIG="app/src/main/jniLibs/arm64-v8a/libxmrig.so"
+
+require_libxmrig() {
+  if [ -z "${LIBXMRIG_SHA256:-}" ]; then
+    echo "ERRO: modo --$MODE exige a variável LIBXMRIG_SHA256." >&2
+    exit 1
+  fi
+  if [ ! -f "$LIBXMRIG" ]; then
+    echo "ERRO: modo --$MODE exige $LIBXMRIG (binário do minerador)." >&2
+    exit 1
+  fi
+  actual_lib_sha="$(sha256sum "$LIBXMRIG" | awk '{print $1}')"
+  expected_lib_sha="$(printf '%s' "$LIBXMRIG_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]')"
+  if [ -z "$expected_lib_sha" ]; then
+    echo "ERRO: modo --$MODE exige a variável LIBXMRIG_SHA256." >&2
+    exit 1
+  fi
+  if [ "$actual_lib_sha" != "$expected_lib_sha" ]; then
+    echo "ERRO: SHA-256 de libxmrig.so não confere." >&2
+    echo "  esperado: $expected_lib_sha" >&2
+    echo "  obtido:   $actual_lib_sha" >&2
+    exit 1
+  fi
+  echo "libxmrig.so SHA-256 conferido: $actual_lib_sha"
+}
 
 if [ "$MODE" = "release" ]; then
   missing=0
@@ -65,24 +96,11 @@ if [ "$MODE" = "release" ]; then
     echo "ERRO: RELEASE_KEYSTORE não encontrado: $RELEASE_KEYSTORE" >&2
     exit 1
   fi
-  if [ ! -f "$LIBXMRIG" ]; then
-    echo "ERRO: modo --release exige $LIBXMRIG (binário do minerador)." >&2
-    exit 1
-  fi
-  actual_lib_sha="$(sha256sum "$LIBXMRIG" | awk '{print $1}')"
-  expected_lib_sha="$(printf '%s' "$LIBXMRIG_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]')"
-  if [ -z "$expected_lib_sha" ]; then
-    echo "ERRO: modo --release exige a variável LIBXMRIG_SHA256." >&2
-    exit 1
-  fi
-  if [ "$actual_lib_sha" != "$expected_lib_sha" ]; then
-    echo "ERRO: SHA-256 de libxmrig.so não confere." >&2
-    echo "  esperado: $expected_lib_sha" >&2
-    echo "  obtido:   $actual_lib_sha" >&2
-    exit 1
-  fi
-  echo "libxmrig.so SHA-256 conferido: $actual_lib_sha"
+  require_libxmrig
   OUT_APK="$RELEASE_APK"
+elif [ "$MODE" = "unsigned" ]; then
+  require_libxmrig
+  OUT_APK="$UNSIGNED_APK"
 else
   OUT_APK="$DEBUG_APK"
 fi
@@ -125,13 +143,18 @@ else
   echo "AVISO: libxmrig.so ausente — APK de debug sem binário do minerador."
 fi
 
-echo "== zipalign + assinatura =="
+echo "== zipalign =="
 "$BT/zipalign" -f -p 4 "$BUILD/unsigned.apk" "$BUILD/aligned.apk"
 # Assinatura de release: defina RELEASE_KEYSTORE, RELEASE_KEY_ALIAS,
 # RELEASE_KEYSTORE_PASS e RELEASE_KEY_PASS no ambiente. A chave fica
 # FORA do repositório — nunca suba .jks/.keystore nem senhas para o
 # GitHub. As senhas vão ao apksigner via env:, não na linha de comando.
-if [ "$MODE" = "release" ]; then
+# --unsigned para depois do zipalign: o dono assina o APK no celular.
+if [ "$MODE" = "unsigned" ]; then
+  cp "$BUILD/aligned.apk" "$OUT_APK"
+  echo "APK alinhado e NÃO assinado: $OUT_APK"
+  echo "Assine este arquivo com a chave de release do projeto. Este script não lê chave nenhuma no modo --unsigned."
+elif [ "$MODE" = "release" ]; then
   "$BT/apksigner" sign --ks "$RELEASE_KEYSTORE" \
     --ks-pass "env:RELEASE_KEYSTORE_PASS" \
     --ks-key-alias "$RELEASE_KEY_ALIAS" \
@@ -152,28 +175,30 @@ else
   echo "AVISO: assinado com chave DEBUG — não publique este APK."
 fi
 
-echo "== verificar assinatura =="
-"$BT/apksigner" verify --verbose --print-certs "$OUT_APK"
-CERT_SHA256="$("$BT/apksigner" verify --print-certs "$OUT_APK" \
-  | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')"
-if [ -z "$CERT_SHA256" ]; then
-  echo "ERRO: não foi possível ler a impressão digital SHA-256 do certificado." >&2
-  exit 1
-fi
-echo "Certificado SHA-256: $CERT_SHA256"
-if [ "$MODE" = "release" ] && [ -n "${RELEASE_CERT_SHA256:-}" ]; then
-  expected_cert="$(printf '%s' "$RELEASE_CERT_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]:')"
-  actual_cert="$(printf '%s' "$CERT_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]:')"
-  if [ "$actual_cert" != "$expected_cert" ]; then
-    echo "ERRO: impressão digital do certificado de release não confere." >&2
-    echo "  esperado: $expected_cert" >&2
-    echo "  obtido:   $actual_cert" >&2
+if [ "$MODE" != "unsigned" ]; then
+  echo "== verificar assinatura =="
+  "$BT/apksigner" verify --verbose --print-certs "$OUT_APK"
+  CERT_SHA256="$("$BT/apksigner" verify --print-certs "$OUT_APK" \
+    | awk -F': ' '/SHA-256 digest:/ {print $2; exit}')"
+  if [ -z "$CERT_SHA256" ]; then
+    echo "ERRO: não foi possível ler a impressão digital SHA-256 do certificado." >&2
     exit 1
   fi
-  echo "Impressão digital do certificado de release conferida."
+  echo "Certificado SHA-256: $CERT_SHA256"
+  if [ "$MODE" = "release" ] && [ -n "${RELEASE_CERT_SHA256:-}" ]; then
+    expected_cert="$(printf '%s' "$RELEASE_CERT_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]:')"
+    actual_cert="$(printf '%s' "$CERT_SHA256" | tr 'A-F' 'a-f' | tr -d '[:space:]:')"
+    if [ "$actual_cert" != "$expected_cert" ]; then
+      echo "ERRO: impressão digital do certificado de release não confere." >&2
+      echo "  esperado: $expected_cert" >&2
+      echo "  obtido:   $actual_cert" >&2
+      exit 1
+    fi
+    echo "Impressão digital do certificado de release conferida."
+  fi
 fi
 
-if [ "$MODE" = "release" ]; then
+if [ "$MODE" = "release" ] || [ "$MODE" = "unsigned" ]; then
   sha256sum "$OUT_APK" | tee "${OUT_APK}.sha256"
   echo "SHA-256 gravado em ${OUT_APK}.sha256"
 fi

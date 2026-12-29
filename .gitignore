@@ -13,3 +13,6 @@ build/
 *.apk
 *.apk.idsig
 *.apk.sha256
+# Binário do minerador: gerado por scripts/build-libxmrig.sh, não versionado
+app/src/main/jniLibs/
+build-libxmrig/

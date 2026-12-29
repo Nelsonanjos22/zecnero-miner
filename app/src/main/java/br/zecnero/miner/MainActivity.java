@@ -114,8 +114,10 @@ public class MainActivity extends Activity {
     private TextView[] poolOptionNames;
     private TextView[] poolTlsTexts;
     private TextView aboutVersionText;
+    private TextView aboutIndependentText;
     private TextView aboutCreditsText;
     private TextView aboutWarningsText;
+    private TextView independentFooter;
     private ObjectAnimator dotPulse;
     private TextView logLabel;
     private TextView logText;
@@ -230,8 +232,10 @@ public class MainActivity extends Activity {
             });
         }
         aboutVersionText = findViewById(R.id.about_version_text);
+        aboutIndependentText = findViewById(R.id.about_independent_text);
         aboutCreditsText = findViewById(R.id.about_credits_text);
         aboutWarningsText = findViewById(R.id.about_warnings_text);
+        independentFooter = findViewById(R.id.independent_footer);
         logLabel = findViewById(R.id.log_label);
         logText = findViewById(R.id.log_text);
         logScroll = findViewById(R.id.log_scroll);
@@ -355,6 +359,8 @@ public class MainActivity extends Activity {
         }
         aboutVersionText.setText("Zecnero Miner — " + t("version_label")
                 + " " + Config.VERSION_NAME);
+        aboutIndependentText.setText(t("independent_notice"));
+        independentFooter.setText(t("independent_notice"));
         aboutCreditsText.setText(t("about_credits"));
         aboutWarningsText.setText(t("about_warnings"));
         logLabel.setText(t("log"));
